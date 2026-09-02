@@ -36,44 +36,137 @@ if "details_loaded2" not in st.session_state:
 st.title("CE Workbench")
 
 
-assignements_tab, esxp_tab, resources_tab, raw_tab = st.tabs(
-    ["My Assignments", "ESXP", "Resources", "Raw JSON"]
+assignements_tab, esxp_tab, dataverse_tab, raw_tab = st.tabs(
+    ["My Assignments", "ESXP", "Dataverse", "Raw JSON"]
 )
+with dataverse_tab:
+    from services.dataverse_crud import get_dataverse_engagements
+
+    df_engagements = get_dataverse_engagements()
+
+    st.write(f"{len(df_engagements)} engagements")
+    st.dataframe(
+        df_engagements,
+        width="stretch",
+        height=1000
+    )
 
 with assignements_tab:
+
     df = get_assignments()
 
-    st.write(f"{len(df)} assignments")
+    col_slicers, col_datatable = st.columns([1, 7])
 
-    event = st.dataframe(
-        df,
-        width="stretch",
-        on_select="rerun",
-        selection_mode="single-row"
-    )
+    with col_slicers:
 
-    selected_rows = event.selection.rows
+        category = st.radio(
+            "Assignment Category",
+            ["All"] + sorted(df["assignmentCategory"].dropna().unique())
+        )
 
-    previous_tracking_number = st.session_state.get(
-        "tracking_number"
-    )
+        all_statuses = sorted(
+            df["RequestStatus"].dropna().unique()
+        )
 
-    if selected_rows:
+        default_statuses = [
+            status
+            for status in all_statuses
+            if status != "Complete"
+        ]
 
-        row_index = selected_rows[0]
+        statuses = st.multiselect(
+            "Request Status",
+            options=all_statuses,
+            default=default_statuses
+        )
 
-        selected_assignment = df.iloc[row_index]
+        # ------------------------------------
+        # Filter for Customer Slicer
+        # ------------------------------------
 
-        tracking_number = selected_assignment["RequestTrackingNumber"]
+        customer_df = df.copy()
 
-        if (
-            previous_tracking_number is not None
-            and tracking_number != previous_tracking_number
-        ):
-            st.session_state["details_loaded"] = False
+        if category != "All":
 
-        st.session_state["selected_assignment"] = selected_assignment
-        st.session_state["tracking_number"] = tracking_number
+            customer_df = customer_df[
+                customer_df["assignmentCategory"] == category
+            ]
+
+        customer_df = customer_df[
+            customer_df["RequestStatus"].isin(statuses)
+        ]
+
+        customer_name = st.radio(
+            "Customer Name",
+            ["All"] + sorted(
+                customer_df["CustomerName"].dropna().unique()
+            )
+        )
+
+    # -------------------------------------------------
+    # Apply Filters
+    # -------------------------------------------------
+
+    filtered_df = df.copy()
+
+    if category != "All":
+        filtered_df = filtered_df[
+            filtered_df["assignmentCategory"].str.lower() == category.lower()
+        ]
+
+    if customer_name != "All":
+        filtered_df = filtered_df[
+            filtered_df["CustomerName"] == customer_name
+        ]
+    filtered_df = filtered_df[
+        filtered_df["RequestStatus"].isin(statuses)
+    ]
+
+
+
+    with col_datatable:
+
+        st.write(f"{len(filtered_df)} assignments")
+
+        event = st.dataframe(
+            filtered_df,
+            width="stretch",
+            on_select="rerun",
+            height=1000,
+            selection_mode="single-row"
+        )
+
+        selected_rows = event.selection.rows
+
+        previous_tracking_number = st.session_state.get(
+            "tracking_number"
+        )
+
+        if selected_rows:
+
+            row_index = selected_rows[0]
+
+            # IMPORTANT:
+            # Use filtered_df, not df
+            selected_assignment = filtered_df.iloc[row_index]
+
+            tracking_number = (
+                selected_assignment["RequestTrackingNumber"]
+            )
+
+            if (
+                previous_tracking_number is not None
+                and tracking_number != previous_tracking_number
+            ):
+                st.session_state["details_loaded"] = False
+
+            st.session_state["selected_assignment"] = (
+                selected_assignment
+            )
+
+            st.session_state["tracking_number"] = (
+                tracking_number
+            )
 
 with esxp_tab:
     if not selected_rows:
