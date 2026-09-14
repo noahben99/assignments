@@ -1,0 +1,171 @@
+' Calendar event YAML logger with:
+' - Multi-select
+' - FileDialog default folder
+' - Duplicate detection
+' - Custom flag indicator ("Logged")
+' - Transcript detection + accessibility
+' - Organizer + attendees (name + email)
+' - Conversation ID
+' - Static filename: calendar_log.yaml
+
+Private Sub SaveCalendarLogYAML()
+
+Const DEFAULT_BASE_PATH As String = "C:\Users\Steven\Documents\CalendarLogs\" ' <-- change this
+
+Dim sel As Selection
+Dim objItem As AppointmentItem
+Dim i As Long
+
+Dim dlg As FileDialog
+Dim folderPath As String
+Dim filePath As String
+
+Dim fso As Object
+Dim file As Object
+Dim fileExists As Boolean
+Dim existingYamlText As String
+
+Dim entryId As String
+Dim storeId As String
+Dim graphId As String
+Dim url As String
+Dim preview As String
+
+Dim hasTranscript As Boolean
+Dim transcriptAccessible As Boolean
+Dim att As Attachment
+
+Dim organizerName As String
+Dim organizerEmail As String
+
+Dim attendee As Recipient
+Dim attendeeName As String
+Dim attendeeEmail As String
+
+' Get selected items
+Set sel = Application.ActiveExplorer.Selection
+If sel.Count = 0 Then
+MsgBox "No calendar events selected.", vbExclamation
+Exit Sub
+End If
+
+' Folder picker dialog (with default folder)
+Set dlg = Application.FileDialog(msoFileDialogFolderPicker)
+dlg.InitialFileName = DEFAULT_BASE_PATH
+
+If dlg.Show <> -1 Then Exit Sub
+
+folderPath = dlg.SelectedItems(1)
+filePath = folderPath & "\calendar_log.yaml"
+
+Set fso = CreateObject("Scripting.FileSystemObject")
+fileExists = fso.FileExists(filePath)
+
+' Load existing YAML text for duplicate detection
+If fileExists Then
+existingYamlText = fso.OpenTextFile(filePath, 1).ReadAll
+Set file = fso.OpenTextFile(filePath, 8, True)
+Else
+Set file = fso.CreateTextFile(filePath, True)
+file.WriteLine "events:"
+End If
+
+' Loop through selected calendar events
+For i = 1 To sel.Count
+
+If TypeName(sel.Item(i)) = "AppointmentItem" Then
+Set objItem = sel.Item(i)
+
+' Skip if already flagged as logged
+If objItem.FlagRequest = "Logged" Then GoTo SkipEvent
+
+' Get MAPI identifiers
+entryId = objItem.EntryID
+storeId = objItem.Parent.StoreID
+
+' Conversation ID
+graphId = Application.Session.GetItemFromID(entryId, storeId).GetConversationID
+
+' Build Outlook Web URL
+url = "https://outlook.office.com/calendar/item/" & graphId
+
+' Duplicate detection (URL already in YAML)
+If InStr(existingYamlText, url) > 0 Then GoTo MarkLogged
+
+' Body preview (first 300 chars)
+preview = Left(objItem.Body, 300)
+
+' Organizer info
+organizerName = objItem.Organizer
+organizerEmail = objItem.GetOrganizer.Address
+
+' Transcript detection
+hasTranscript = False
+transcriptAccessible = False
+
+For Each att In objItem.Attachments
+If LCase(att.FileName) Like "*transcript*.vtt" Then
+hasTranscript = True
+
+' Check accessibility
+On Error Resume Next
+Dim tempPath As String
+tempPath = Environ$("TEMP") & "\" & att.FileName
+att.SaveAsFile tempPath
+If Err.Number = 0 Then transcriptAccessible = True
+Err.Clear
+On Error GoTo 0
+
+Exit For
+End If
+Next att
+
+' Append YAML object
+file.WriteLine " - subject: """ & EscapeYAML(objItem.Subject) & """"
+file.WriteLine " start_time: """ & Format(objItem.Start, "yyyy-mm-dd\Thh:nn:ss") & """"
+file.WriteLine " end_time: """ & Format(objItem.End, "yyyy-mm-dd\Thh:nn:ss") & """"
+file.WriteLine " organizer:"
+file.WriteLine " name: """ & EscapeYAML(organizerName) & """"
+file.WriteLine " email: """ & EscapeYAML(organizerEmail) & """"
+file.WriteLine " attendees:"
+
+' Attendee list
+For Each attendee In objItem.Recipients
+attendeeName = attendee.Name
+attendeeEmail = attendee.Address
+
+file.WriteLine " - name: """ & EscapeYAML(attendeeName) & """"
+file.WriteLine " email: """ & EscapeYAML(attendeeEmail) & """"
+Next attendee
+
+file.WriteLine " location: """ & EscapeYAML(objItem.Location) & """"
+file.WriteLine " conversation_id: """ & graphId & """"
+file.WriteLine " url: """ & url & """"
+file.WriteLine " has_transcript: " & LCase(CStr(hasTranscript))
+file.WriteLine " transcript_accessible: " & LCase(CStr(transcriptAccessible))
+file.WriteLine " body_preview: """ & EscapeYAML(preview) & """"
+
+MarkLogged:
+' Mark event as logged using custom flag
+objItem.FlagRequest = "Logged"
+objItem.FlagStatus = olFlagComplete
+objItem.Save
+
+End If
+
+SkipEvent:
+Next i
+
+file.Close
+
+MsgBox "Calendar YAML log updated:" & vbCrLf & filePath, vbInformation
+
+End Sub
+
+' Escape YAML special characters
+Private Function EscapeYAML(str As String) As String
+str = Replace(str, """", "\""")
+str = Replace(str, vbCr, " ")
+str = Replace(str, vbLf, " ")
+EscapeYAML = str
+End Function

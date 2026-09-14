@@ -1,0 +1,116 @@
+' Multi-select YAML email logger with:
+' - FileDialog default folder
+' - Duplicate detection
+' - Custom flag indicator ("Logged")
+' - Conversation ID in YAML
+' - Static filename: email_log.yaml
+
+Private Sub SaveEmailLogYAML()
+
+Const DEFAULT_BASE_PATH As String = "C:\Users\Steven\Documents\EmailLogs\" ' <-- change this
+
+Dim sel As Selection
+Dim objItem As MailItem
+Dim i As Long
+
+Dim dlg As FileDialog
+Dim folderPath As String
+Dim filePath As String
+
+Dim fso As Object
+Dim file As Object
+Dim fileExists As Boolean
+Dim existingYamlText As String
+
+Dim entryId As String
+Dim storeId As String
+Dim graphId As String
+Dim url As String
+Dim preview As String
+
+' Get selected items
+Set sel = Application.ActiveExplorer.Selection
+If sel.Count = 0 Then
+MsgBox "No messages selected.", vbExclamation
+Exit Sub
+End If
+
+' Folder picker dialog (with default folder)
+Set dlg = Application.FileDialog(msoFileDialogFolderPicker)
+dlg.InitialFileName = DEFAULT_BASE_PATH
+
+If dlg.Show <> -1 Then Exit Sub
+
+folderPath = dlg.SelectedItems(1)
+filePath = folderPath & "\email_log.yaml"
+
+Set fso = CreateObject("Scripting.FileSystemObject")
+fileExists = fso.FileExists(filePath)
+
+' Load existing YAML text for duplicate detection
+If fileExists Then
+existingYamlText = fso.OpenTextFile(filePath, 1).ReadAll
+Set file = fso.OpenTextFile(filePath, 8, True)
+Else
+Set file = fso.CreateTextFile(filePath, True)
+file.WriteLine "emails:"
+End If
+
+' Loop through selected emails
+For i = 1 To sel.Count
+
+If TypeName(sel.Item(i)) = "MailItem" Then
+Set objItem = sel.Item(i)
+
+' Skip if already flagged as logged
+If objItem.FlagRequest = "Logged" Then GoTo SkipEmail
+
+' Get MAPI identifiers
+entryId = objItem.EntryID
+storeId = objItem.Parent.StoreID
+
+' Conversation ID
+graphId = Application.Session.GetItemFromID(entryId, storeId).GetConversationID
+
+' Build Outlook Web URL
+url = "https://outlook.office.com/mail/id/" & graphId
+
+' Duplicate detection (URL already in YAML)
+If InStr(existingYamlText, url) > 0 Then GoTo MarkLogged
+
+' Body preview (first 300 chars)
+preview = Left(objItem.Body, 300)
+
+' Append YAML object
+file.WriteLine " - subject: """ & EscapeYAML(objItem.Subject) & """"
+file.WriteLine " sender_name: """ & EscapeYAML(objItem.SenderName) & """"
+file.WriteLine " sender_email: """ & EscapeYAML(objItem.SenderEmailAddress) & """"
+file.WriteLine " received: """ & Format(objItem.ReceivedTime, "yyyy-mm-dd\Thh:nn:ss") & """"
+file.WriteLine " conversation_id: """ & graphId & """"
+file.WriteLine " url: """ & url & """"
+file.WriteLine " preview: """ & EscapeYAML(preview) & """"
+
+MarkLogged:
+' Mark email as logged using custom flag
+objItem.FlagRequest = "Logged"
+objItem.FlagStatus = olFlagComplete
+objItem.Save
+
+End If
+
+SkipEmail:
+Next i
+
+file.Close
+
+MsgBox "YAML log updated:" & vbCrLf & filePath, vbInformation
+
+End Sub
+
+' Escape YAML special characters
+Private Function EscapeYAML(str As String) As String
+str = Replace(str, """", "\""")
+str = Replace(str, vbCr, " ")
+str = Replace(str, vbLf, " ")
+EscapeYAML = str
+End Function
